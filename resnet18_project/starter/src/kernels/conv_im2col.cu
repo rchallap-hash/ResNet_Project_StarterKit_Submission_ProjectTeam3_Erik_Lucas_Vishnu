@@ -36,7 +36,39 @@ __global__ void gemm_naive_epilogue_kernel(long long M, int N, long long Kdim, c
     for (long long kk = 0; kk < Kdim; ++kk) acc += to_f32(a[kk]) * to_f32(w[kk]);
     if (epi == Epi::AddRelu) acc += to_f32(skip[i]);
     if (epi != Epi::None) acc = fmaxf(acc, 0.0f);
-    out[i] = from_f32<T>(acc);
+    out[i] = from_f32<T>(acc); 
+}
+
+template <typename T>
+__global__ void gemm_sharedmem_epilogue_kernel_Tier1_Vishnu(long long M, int N, long long Kdim, const T* __restrict__ A, const T* __restrict__ W,
+    const T* __restrict__ bias, const T* __restrict__ skip, T* __restrict__ out, Epi epi) {
+    constexpr int TILE = 16;
+    __shared__ T sA[TILE][TILE];
+    __shared__ T sW[TILE][TILE + 1];   // +1 avoids bank conflicts on the sW[tx][kk] read
+
+    const int tx = threadIdx.x, ty = threadIdx.y;
+    const long long m = (long long)blockIdx.y * TILE + ty;   
+    const int       n = blockIdx.x * TILE + tx;              
+    const long long nw = (long long)blockIdx.x * TILE + ty;   
+
+    float acc = 0.0f;
+    for (long long k0 = 0; k0 < Kdim; k0 += TILE) {
+        long long k = k0 + tx;
+        sA[ty][tx] = (m < M && k < Kdim) ? A[m * Kdim + k] : from_f32<T>(0.0f);
+        sW[ty][tx] = (nw < N && k < Kdim) ? W[nw * Kdim + k] : from_f32<T>(0.0f);
+        __syncthreads();
+        for (int kk = 0; kk < TILE; ++kk)
+            acc += to_f32(sA[ty][kk]) * to_f32(sW[tx][kk]);
+        __syncthreads();
+    }
+
+    if (m < M && n < N) {
+        long long idx = m * N + n;
+        acc += to_f32(bias[n]);
+        if (epi == Epi::AddRelu) acc += to_f32(skip[idx]);
+        if (epi != Epi::None) acc = fmaxf(acc, 0.0f);
+        out[idx] = from_f32<T>(acc);
+    }
 }
 
 template <typename T>
@@ -45,7 +77,12 @@ void launch_conv_im2col(const ConvParams& p, const T* in, const T* w, const T* b
     long long M = (long long)p.B * p.OH * p.OW;
     LAUNCH(im2col_kernel<T>, grid1d(M * Kdim), dim3(kDefaultBlock), p, in, scratchA);
     CUDA_CHECK(cudaGetLastError());
-    LAUNCH(gemm_naive_epilogue_kernel<T>, grid1d(M * p.K), dim3(kDefaultBlock), M, p.K, Kdim, (const T*)scratchA, w, bias, skip, out, p.epi);
+    //LAUNCH(gemm_naive_epilogue_kernel<T>, grid1d(M * p.K), dim3(kDefaultBlock), M, p.K, Kdim, (const T*)scratchA, w, bias, skip, out, p.epi);
+    dim3 block(16, 16);
+    dim3 grid((p.K + 15) / 16, (unsigned)((M + 15) / 16));
+    LAUNCH(gemm_sharedmem_epilogue_kernel_Tier1_Vishnu<T>, grid, block,
+        M, p.K, Kdim, (const T*)scratchA, w, bias, skip, out, p.epi);
+    CUDA_CHECK(cudaGetLastError());
     CUDA_CHECK(cudaGetLastError());
 }
 
