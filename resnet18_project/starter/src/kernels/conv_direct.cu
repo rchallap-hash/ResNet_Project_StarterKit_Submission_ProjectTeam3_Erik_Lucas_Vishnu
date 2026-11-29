@@ -5,7 +5,7 @@
 
 template <typename T>
 __global__ void conv_direct_kernel(ConvParams p, const T* __restrict__ in, const T* __restrict__ w,
-                                   const T* __restrict__ bias, const T* __restrict__ skip, T* __restrict__ out) {
+    const T* __restrict__ bias, const T* __restrict__ skip, T* __restrict__ out) {
     long long n = (long long)p.B * p.OH * p.OW * p.K;
     long long i = blockIdx.x * (long long)blockDim.x + threadIdx.x;
     if (i >= n) return;
@@ -33,9 +33,75 @@ __global__ void conv_direct_kernel(ConvParams p, const T* __restrict__ in, const
 }
 
 template <typename T>
+__global__ void conv_direct_sharedmem_kernel_vishnu(ConvParams p, const T* __restrict__ in, const T* __restrict__ w,
+    const T* __restrict__ bias, const T* __restrict__ skip, T* __restrict__ out) {
+    constexpr int TS = 16;
+    __shared__ float sA[TS][TS];       // input patch tile:  [pixel][k]
+    __shared__ float sB[TS][TS + 1];   // weight tile:       [k][co]  (+1 avoids bank conflicts)
+
+    const int tx = threadIdx.x, ty = threadIdx.y;
+    const long long M = (long long)p.B * p.OH * p.OW;
+    const int Kred = p.k * p.k * p.C;
+
+    long long m = (long long)blockIdx.y * TS + ty;   // output pixel index
+    int n = blockIdx.x * TS + tx;                    // output channel
+
+    // decompose pixel -> (b, oy, ox)
+    int ox = (int)(m % p.OW);
+    long long r = m / p.OW;
+    int oy = (int)(r % p.OH);
+    int b = (int)(r / p.OH);
+
+    float acc = 0.0f;
+    for (int k0 = 0; k0 < Kred; k0 += TS) {
+        int kk = k0 + tx;
+
+        // A tile: gather input patch element for (m, kk)
+        float a = 0.0f;
+        if (m < M && kk < Kred) {
+            int ci = kk % p.C;
+            int t = kk / p.C;
+            int kw = t % p.k;
+            int kh = t / p.k;
+            int iy = oy * p.s + kh - p.p;
+            int ix = ox * p.s + kw - p.p;
+            if (iy >= 0 && iy < p.H && ix >= 0 && ix < p.W)
+                a = to_f32(in[(((long long)b * p.H + iy) * p.W + ix) * p.C + ci]);
+        }
+        sA[ty][tx] = a;
+
+        int co_l = blockIdx.x * TS + ty;
+        float wv = (co_l < p.K && kk < Kred) ? to_f32(w[(long long)co_l * Kred + kk]) : 0.0f;
+        sB[tx][ty] = wv;
+
+        __syncthreads();
+
+        for (int j = 0; j < TS; ++j) acc += sA[ty][j] * sB[j][tx];
+
+        __syncthreads();
+    }
+
+    if (m < M && n < p.K) {
+        long long idx = m * p.K + n;               // NHWC output offset
+        acc += to_f32(bias[n]);
+        if (p.epi == Epi::AddRelu) acc += to_f32(skip[idx]);
+        if (p.epi != Epi::None) acc = fmaxf(acc, 0.0f);
+        out[idx] = from_f32<T>(acc);
+    }
+}
+
+// launch:
+//   dim3 block(16, 16);
+//   dim3 grid((p.K + 15) / 16, (unsigned)((M + 15) / 16));
+
+template <typename T>
 void launch_conv_direct(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out) {
     long long n = (long long)p.B * p.OH * p.OW * p.K;
-    LAUNCH(conv_direct_kernel<T>, grid1d(n), dim3(kDefaultBlock), p, in, w, bias, skip, out);
+    //LAUNCH(conv_direct_kernel<T>, grid1d(n), dim3(kDefaultBlock), p, in, w, bias, skip, out);
+    long long M = (long long)p.B * p.OH * p.OW;
+    dim3 block(16, 16);
+    dim3 grid((p.K + 15) / 16, (unsigned)((M + 15) / 16));
+    LAUNCH(conv_direct_sharedmem_kernel_vishnu<T>, grid, block, p, in, w, bias, skip, out);
     CUDA_CHECK(cudaGetLastError());
 }
 
