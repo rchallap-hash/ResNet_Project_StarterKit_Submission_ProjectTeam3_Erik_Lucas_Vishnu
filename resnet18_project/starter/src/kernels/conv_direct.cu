@@ -90,18 +90,98 @@ __global__ void conv_direct_sharedmem_kernel_vishnu(ConvParams p, const T* __res
     }
 }
 
-// launch:
-//   dim3 block(16, 16);
-//   dim3 grid((p.K + 15) / 16, (unsigned)((M + 15) / 16));
+template <typename T, int BM, int BN, int BK, int TM>
+__global__ void conv_direct_sharedmem_1DTiling_kernel_vishnu(
+    ConvParams p, const T* __restrict__ in, const T* __restrict__ w,
+    const T* __restrict__ bias, const T* __restrict__ skip, T* __restrict__ out) {
+
+    __shared__ float tile_a[BM * BK];   // [pixel][k]
+    __shared__ float tile_b[BK * BN];   // [k][channel]
+
+    const int tid = threadIdx.x;
+    const long long M = (long long)p.B * p.OH * p.OW;
+    const int Kred = p.k * p.k * p.C;
+
+    // compute mapping
+    const int thread_col = tid % BN;
+    const int thread_row = tid / BN;
+
+    // A-load mapping: one gathered input element per thread
+    const int a_row = tid / BK, a_col = tid % BK;
+    const long long m_load = (long long)blockIdx.x * BM + a_row;
+    int ox = (int)(m_load % p.OW);
+    long long r = m_load / p.OW;
+    int oy = (int)(r % p.OH);
+    int b  = (int)(r / p.OH);
+
+    // B-load mapping: one weight per thread
+    const int b_row = tid / BN, b_col = tid % BN;
+    const int co_load = blockIdx.y * BN + b_col;
+
+    float acc[TM] = {0.0f};
+
+    for (int k0 = 0; k0 < Kred; k0 += BK) {
+        // A tile
+        int kk = k0 + a_col;
+        float a = 0.0f;
+        if (m_load < M && kk < Kred) {
+            int ci = kk % p.C;
+            int t  = kk / p.C;
+            int kw = t % p.k;
+            int kh = t / p.k;
+            int iy = oy * p.s + kh - p.p;
+            int ix = ox * p.s + kw - p.p;
+            if (iy >= 0 && iy < p.H && ix >= 0 && ix < p.W)
+                a = to_f32(in[(((long long)b * p.H + iy) * p.W + ix) * p.C + ci]);
+        }
+        tile_a[a_row * BK + a_col] = a;
+
+        // B tile
+        int kb = k0 + b_row;
+        tile_b[b_row * BN + b_col] =
+            (co_load < p.K && kb < Kred) ? to_f32(w[(long long)co_load * Kred + kb]) : 0.0f;
+
+        __syncthreads();
+
+        #pragma unroll
+        for (int dot = 0; dot < BK; ++dot) {
+            float bv = tile_b[dot * BN + thread_col];
+            #pragma unroll
+            for (int t = 0; t < TM; ++t)
+                acc[t] += tile_a[(thread_row * TM + t) * BK + dot] * bv;
+        }
+        __syncthreads();
+    }
+
+    // epilogue
+    const int n = blockIdx.y * BN + thread_col;
+    #pragma unroll
+    for (int t = 0; t < TM; ++t) {
+        long long m = (long long)blockIdx.x * BM + thread_row * TM + t;
+        if (m < M && n < p.K) {
+            long long idx = m * p.K + n;
+            float v = acc[t] + to_f32(bias[n]);
+            if (p.epi == Epi::AddRelu) v += to_f32(skip[idx]);
+            if (p.epi != Epi::None) v = fmaxf(v, 0.0f);
+            out[idx] = from_f32<T>(v);
+        }
+    }
+}
+
 
 template <typename T>
 void launch_conv_direct(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out) {
     long long n = (long long)p.B * p.OH * p.OW * p.K;
     //LAUNCH(conv_direct_kernel<T>, grid1d(n), dim3(kDefaultBlock), p, in, w, bias, skip, out);
+    //long long M = (long long)p.B * p.OH * p.OW;
+    //dim3 block(16, 16);
+    //dim3 grid((p.K + 15) / 16, (unsigned)((M + 15) / 16));
+    //LAUNCH(conv_direct_sharedmem_kernel_vishnu<T>, grid, block, p, in, w, bias, skip, out);
+    constexpr int BM = 32, BN = 32, BK = 8, TM = 4;
     long long M = (long long)p.B * p.OH * p.OW;
-    dim3 block(16, 16);
-    dim3 grid((p.K + 15) / 16, (unsigned)((M + 15) / 16));
-    LAUNCH(conv_direct_sharedmem_kernel_vishnu<T>, grid, block, p, in, w, bias, skip, out);
+    dim3 block(BM * BN / TM);                                   // 256
+    dim3 grid((unsigned)((M + BM - 1) / BM), (p.K + BN - 1) / BN);
+    conv_direct_sharedmem_1DTiling_kernel_vishnu<T, BM, BN, BK, TM><<<grid, block>>>(p, in, w, bias, skip, out);
     CUDA_CHECK(cudaGetLastError());
 }
 
