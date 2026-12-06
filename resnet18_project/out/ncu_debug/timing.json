@@ -1,17 +1,17 @@
 {
- "batch": 32,
+ "batch": 128,
  "conv_mode": "direct",
  "device": "Tesla T4",
  "emulation": false,
  "images": 8,
- "images_per_s": 0.07310127818013226,
+ "images_per_s": 0.07881187405554667,
  "iter_ms": [
-  98787.578125,
-  109437.2109375,
-  119201.5234375
+  92721.921875,
+  101507.546875,
+  111558.6875
  ],
  "iters": 3,
- "median_ms": 109437.2109375,
+ "median_ms": 101507.546875,
  "precision": "fp32",
  "warmup": 1
 }

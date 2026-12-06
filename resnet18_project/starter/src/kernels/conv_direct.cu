@@ -35,7 +35,7 @@ __global__ void conv_direct_kernel(ConvParams p, const T* __restrict__ in, const
 template <typename T>
 __global__ void conv_direct_sharedmem_kernel_vishnu(ConvParams p, const T* __restrict__ in, const T* __restrict__ w,
     const T* __restrict__ bias, const T* __restrict__ skip, T* __restrict__ out) {
-    constexpr int TS = 16;
+    constexpr int TS=32;
     __shared__ float sA[TS][TS];       // input patch tile:  [pixel][k]
     __shared__ float sB[TS][TS + 1];   // weight tile:       [k][co]  (+1 avoids bank conflicts)
 
@@ -173,16 +173,16 @@ template <typename T>
 void launch_conv_direct(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out) {
     long long n = (long long)p.B * p.OH * p.OW * p.K;
     //LAUNCH(conv_direct_kernel<T>, grid1d(n), dim3(kDefaultBlock), p, in, w, bias, skip, out);
-    //long long M = (long long)p.B * p.OH * p.OW;
-    //dim3 block(16, 16);
-    //dim3 grid((p.K + 15) / 16, (unsigned)((M + 15) / 16));
-    //LAUNCH(conv_direct_sharedmem_kernel_vishnu<T>, grid, block, p, in, w, bias, skip, out);
-    constexpr int BM = 96, BN = 96, BK = 4, TM = 24;
     long long M = (long long)p.B * p.OH * p.OW;
-    dim3 block(BM * BN / TM);                                   // 256
-    dim3 grid((unsigned)((M + BM - 1) / BM), (p.K + BN - 1) / BN);
-    conv_direct_sharedmem_1DTiling_kernel_vishnu<T, BM, BN, BK, TM><<<grid, block>>>(p, in, w, bias, skip, out);
-    CUDA_CHECK(cudaGetLastError());
+    dim3 block(32, 32);
+    dim3 grid((p.K + 31) / 32, (unsigned)((M + 31) / 32));
+    LAUNCH(conv_direct_sharedmem_kernel_vishnu<T>, grid, block, p, in, w, bias, skip, out);
+    // constexpr int BM = 96, BN = 96, BK = 4, TM = 24;
+    //long long M = (long long)p.B * p.OH * p.OW;
+    //dim3 block(BM * BN / TM);                                   // 256
+    //dim3 grid((unsigned)((M + BM - 1) / BM), (p.K + BN - 1) / BN);
+    //conv_direct_sharedmem_1DTiling_kernel_vishnu<T, BM, BN, BK, TM><<<grid, block>>>(p, in, w, bias, skip, out);
+    //CUDA_CHECK(cudaGetLastError());
 }
 
 template void launch_conv_direct<float>(const ConvParams&, const float*, const float*, const float*, const float*, float*);
