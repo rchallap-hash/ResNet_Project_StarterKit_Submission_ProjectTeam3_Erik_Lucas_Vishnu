@@ -177,7 +177,7 @@ void launch_conv_direct(const ConvParams& p, const T* in, const T* w, const T* b
     //dim3 block(16, 16);
     //dim3 grid((p.K + 15) / 16, (unsigned)((M + 15) / 16));
     //LAUNCH(conv_direct_sharedmem_kernel_vishnu<T>, grid, block, p, in, w, bias, skip, out);
-    constexpr int BM = 32, BN = 32, BK = 8, TM = 4;
+    constexpr int BM = 96, BN = 96, BK = 4, TM = 24;
     long long M = (long long)p.B * p.OH * p.OW;
     dim3 block(BM * BN / TM);                                   // 256
     dim3 grid((unsigned)((M + BM - 1) / BM), (p.K + BN - 1) / BN);

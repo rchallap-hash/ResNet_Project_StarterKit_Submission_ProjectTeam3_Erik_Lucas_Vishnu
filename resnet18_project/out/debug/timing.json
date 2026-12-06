@@ -4,12 +4,12 @@
  "device": "Tesla T4",
  "emulation": false,
  "images": 8,
- "images_per_s": 226.43676237254408,
+ "images_per_s": 252.5818966345269,
  "iter_ms": [
-  35.329952239990234
+  31.672895431518555
  ],
  "iters": 1,
- "median_ms": 35.329952239990234,
+ "median_ms": 31.672895431518555,
  "precision": "fp32",
  "warmup": 0
 }
