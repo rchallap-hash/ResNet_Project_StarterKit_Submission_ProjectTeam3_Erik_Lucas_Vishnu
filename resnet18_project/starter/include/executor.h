@@ -9,7 +9,7 @@
 #include "cuda_compat.h"
 #include "manifest.h"
 
-enum class ConvMode { Direct, Im2col, DirectT0, Im2colT0 };   // *T0 = original naive starter kernels (baseline)
+enum class ConvMode { Direct, Im2col, DirectT0, Im2colT0, DirectT3 };   // *T0 = original naive starter kernels (baseline); DirectT3 = SMEM + 1D register tiling (Tier 3)
 ConvMode parse_conv_mode(const std::string& s);
 
 struct TimingResult {

@@ -203,6 +203,29 @@ template void launch_conv_direct_t0<float>(const ConvParams&, const float*, cons
 template void launch_conv_direct_t0<half>(const ConvParams&, const half*, const half*, const half*, const half*, half*);
 #endif
 
+// Tier 3 launcher: SMEM tiling + 1D register tiling (select with --conv direct_t3)
+// BM x BN output tile per block, BK-wide K phases, TM outputs per thread -> BM*BN/TM threads (96*96/24 = 384).
+// The kernel's load mapping needs BM*BK == BK*BN == thread count, which 96/96/4/24 satisfies.
+template <typename T>
+void launch_conv_direct_t3(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out) {
+#ifdef CPU_EMULATION
+    launch_conv_direct_t0<T>(p, in, w, bias, skip, out);   // SMEM kernels cannot run serially; CPU build uses T0
+#else
+    constexpr int BM = 96, BN = 96, BK = 4, TM = 24;
+    static_assert(BM * BK == BM * BN / TM && BK * BN == BM * BN / TM, "load mapping needs BM*BK == BK*BN == threads");
+    long long M = (long long)p.B * p.OH * p.OW;
+    dim3 block(BM * BN / TM);
+    dim3 grid((unsigned)((M + BM - 1) / BM), (p.K + BN - 1) / BN);
+    conv_direct_sharedmem_1DTiling_kernel_vishnu<T, BM, BN, BK, TM><<<grid, block>>>(p, in, w, bias, skip, out);
+    CUDA_CHECK(cudaGetLastError());
+#endif
+}
+
+template void launch_conv_direct_t3<float>(const ConvParams&, const float*, const float*, const float*, const float*, float*);
+#ifdef ENABLE_FP16
+template void launch_conv_direct_t3<half>(const ConvParams&, const half*, const half*, const half*, const half*, half*);
+#endif
+
 template void launch_conv_direct<float>(const ConvParams&, const float*, const float*, const float*, const float*, float*);
 #ifdef ENABLE_FP16
 template void launch_conv_direct<half>(const ConvParams&, const half*, const half*, const half*, const half*, half*);

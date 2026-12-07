@@ -57,7 +57,8 @@ ConvMode parse_conv_mode(const std::string& s) {
     if (s == "im2col") return ConvMode::Im2col;
     if (s == "direct_t0") return ConvMode::DirectT0;
     if (s == "im2col_t0") return ConvMode::Im2colT0;
-    throw std::runtime_error("unknown --conv mode: " + s + " (direct | im2col | direct_t0 | im2col_t0)");
+    if (s == "direct_t3") return ConvMode::DirectT3;
+    throw std::runtime_error("unknown --conv mode: " + s + " (direct | im2col | direct_t0 | im2col_t0 | direct_t3)");
 }
 
 // ------------------------------------------------------------------------------------------------ construction
@@ -182,6 +183,7 @@ void Engine<T>::forward_batch(int b0, int Bc) {
                     case ConvMode::Im2col: launch_conv_im2col<T>(p, in, w, bias, skip, out, d_scratch_); break;
                     case ConvMode::DirectT0: launch_conv_direct_t0<T>(p, in, w, bias, skip, out); break;
                     case ConvMode::Im2colT0: launch_conv_im2col_t0<T>(p, in, w, bias, skip, out, d_scratch_); break;
+                    case ConvMode::DirectT3: launch_conv_direct_t3<T>(p, in, w, bias, skip, out); break;
                 }
                 break;
             }
@@ -216,6 +218,7 @@ void Engine<T>::run(int warmup, int iters, TimingResult& tr) {
         case ConvMode::Im2col:   tr.conv_mode = "im2col"; break;
         case ConvMode::DirectT0: tr.conv_mode = "direct_t0"; break;
         case ConvMode::Im2colT0: tr.conv_mode = "im2col_t0"; break;
+        case ConvMode::DirectT3: tr.conv_mode = "direct_t3"; break;
     }
     tr.images = n_images_;
     tr.batch = batch_;
