@@ -32,6 +32,7 @@ __global__ void conv_direct_kernel(ConvParams p, const T* __restrict__ in, const
     out[i] = from_f32<T>(acc);
 }
 
+#ifndef CPU_EMULATION   // SMEM kernels need __shared__/__syncthreads, which the serial CPU emulation cannot run
 template <typename T>
 __global__ void conv_direct_sharedmem_kernel_vishnu(ConvParams p, const T* __restrict__ in, const T* __restrict__ w,
     const T* __restrict__ bias, const T* __restrict__ skip, T* __restrict__ out) {
@@ -168,22 +169,39 @@ __global__ void conv_direct_sharedmem_1DTiling_kernel_vishnu(
     }
 }
 
+#endif  // !CPU_EMULATION
 
 template <typename T>
 void launch_conv_direct(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out) {
     long long n = (long long)p.B * p.OH * p.OW * p.K;
     //LAUNCH(conv_direct_kernel<T>, grid1d(n), dim3(kDefaultBlock), p, in, w, bias, skip, out);
+#ifdef CPU_EMULATION
+    LAUNCH(conv_direct_kernel<T>, grid1d(n), dim3(kDefaultBlock), p, in, w, bias, skip, out);   // CPU reference build
+#else
     long long M = (long long)p.B * p.OH * p.OW;
     dim3 block(32, 32);
     dim3 grid((p.K + 31) / 32, (unsigned)((M + 31) / 32));
     LAUNCH(conv_direct_sharedmem_kernel_vishnu<T>, grid, block, p, in, w, bias, skip, out);
     // constexpr int BM = 96, BN = 96, BK = 4, TM = 24;
     //long long M = (long long)p.B * p.OH * p.OW;
-    //dim3 block(BM * BN / TM);                                   // 256
+    //dim3 block(BM * BN / TM);                                   // 96*96/24 = 384 threads
     //dim3 grid((unsigned)((M + BM - 1) / BM), (p.K + BN - 1) / BN);
     //conv_direct_sharedmem_1DTiling_kernel_vishnu<T, BM, BN, BK, TM><<<grid, block>>>(p, in, w, bias, skip, out);
     //CUDA_CHECK(cudaGetLastError());
+#endif
 }
+
+// Tier-0 baseline launcher: the original naive starter kernel, unmodified (select with --conv direct_t0)
+template <typename T>
+void launch_conv_direct_t0(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out) {
+    long long n = (long long)p.B * p.OH * p.OW * p.K;
+    LAUNCH(conv_direct_kernel<T>, grid1d(n), dim3(kDefaultBlock), p, in, w, bias, skip, out);
+}
+
+template void launch_conv_direct_t0<float>(const ConvParams&, const float*, const float*, const float*, const float*, float*);
+#ifdef ENABLE_FP16
+template void launch_conv_direct_t0<half>(const ConvParams&, const half*, const half*, const half*, const half*, half*);
+#endif
 
 template void launch_conv_direct<float>(const ConvParams&, const float*, const float*, const float*, const float*, float*);
 #ifdef ENABLE_FP16

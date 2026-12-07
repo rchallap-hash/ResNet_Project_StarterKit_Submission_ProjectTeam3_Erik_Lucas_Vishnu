@@ -55,7 +55,7 @@ else()
   set(CMAKE_CUDA_STANDARD 17)
   set_target_properties(engine PROPERTIES CUDA_SEPARABLE_COMPILATION OFF)
   # -lineinfo keeps source correlation for Nsight Compute without disabling optimizations
-  target_compile_options(engine PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-lineinfo --expt-relaxed-constexpr>)
+  target_compile_options(engine PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-lineinfo --expt-relaxed-constexpr -Xptxas -v>)
   if(NOT MSVC)
     target_compile_options(engine PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-O2>)
   endif()

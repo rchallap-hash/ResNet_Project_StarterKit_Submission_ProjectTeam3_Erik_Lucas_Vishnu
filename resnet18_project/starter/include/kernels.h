@@ -42,6 +42,9 @@ inline dim3 grid1d(long long n, int block = kDefaultBlock) {
 template <typename T> void launch_normalize(const uint8_t* in, T* out, int B, int H, int W, int C, NormParams np);
 template <typename T> void launch_conv_direct(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out);
 template <typename T> void launch_conv_im2col(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out, T* scratchA);
+// original Tier-0 starter kernels, kept for baseline timing / Nsight profiling (--conv direct_t0 | im2col_t0)
+template <typename T> void launch_conv_direct_t0(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out);
+template <typename T> void launch_conv_im2col_t0(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out, T* scratchA);
 template <typename T> void launch_maxpool(const PoolParams& p, const T* in, T* out);
 template <typename T> void launch_avgpool(int B, int HW, int C, const T* in, T* out);
 // the fc layer writes fp32 logits in every build (the category rule: logits stay fp32); top-k reads them

@@ -5,6 +5,8 @@
 //
 // Writes OUTDIR/logits.bin (N x 1000 float32), OUTDIR/top5.bin (N x 5 int32) and OUTDIR/timing.json.
 // With --dump also writes OUTDIR/dump/<tensor>.bin for every manifest tensor (the set must fit in one batch).
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -67,7 +69,12 @@ int run_engine(const Manifest& m, const Args& a) {
         return 2;
     }
     TimingResult tr;
+    // host-side wall-clock timer (std::chrono) around the same loop that CUDA Events time inside Engine::run()
+    auto h0 = std::chrono::high_resolution_clock::now();
     eng.run(a.warmup, a.iters, tr);
+    auto h1 = std::chrono::high_resolution_clock::now();
+    double host_total_ms = std::chrono::duration<double, std::milli>(h1 - h0).count();
+    double host_per_iter_ms = host_total_ms / std::max(1, a.warmup + a.iters);
     std::filesystem::create_directories(a.out);
     eng.write_outputs(a.out, tr);
     if (a.dump) {
@@ -77,6 +84,8 @@ int run_engine(const Manifest& m, const Args& a) {
     std::printf("%s | %s | conv=%s | set=%s (%d images) | batch %d | %d warm-up + %d timed | median %.2f ms | %.1f images/s%s\n",
                 tr.device.c_str(), tr.precision.c_str(), tr.conv_mode.c_str(), a.set.c_str(), tr.images, tr.batch, tr.warmup,
                 tr.iters, tr.median_ms, tr.images_per_s, tr.emulation ? " [CPU EMULATION: timing is meaningless]" : "");
+    std::printf("host chrono: %.2f ms total, %.2f ms per iteration (incl. warm-up) | cuda events median: %.2f ms\n",
+                host_total_ms, host_per_iter_ms, tr.median_ms);
     std::printf("wrote %s/logits.bin, %s/top5.bin, %s/timing.json%s\n", a.out.c_str(), a.out.c_str(), a.out.c_str(),
                 a.dump ? ", dump/*.bin" : "");
     return 0;
