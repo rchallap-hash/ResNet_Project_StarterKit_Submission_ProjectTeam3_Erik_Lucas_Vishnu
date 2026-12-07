@@ -4,6 +4,12 @@
 // Both kernels are one-thread-per-element and read global memory only. The GEMM is MMULT v0 from L3;
 // your SMEM-tiled / register-tiled GEMM drops in here first, and implicit GEMM (Tier 2) removes A altogether.
 #include "kernels.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+// tuning-sweep knob (environment variable; unset = original configuration, so normal runs and the grader are unchanged)
+//   CONV_TILE  Tier 1 (--conv im2col) GEMM tile edge: 8 | 16 | 32 (default 16) -> block TILE x TILE threads
 
 template <typename T>
 __global__ void im2col_kernel(ConvParams p, const T* __restrict__ in, T* __restrict__ A) {
@@ -40,10 +46,9 @@ __global__ void gemm_naive_epilogue_kernel(long long M, int N, long long Kdim, c
 }
 
 #ifndef CPU_EMULATION   // SMEM kernel needs __shared__/__syncthreads, which the serial CPU emulation cannot run
-template <typename T>
+template <typename T, int TILE>   // TILE = tile edge = block edge (was a fixed constexpr 16)
 __global__ void gemm_sharedmem_epilogue_kernel_Tier1_Vishnu(long long M, int N, long long Kdim, const T* __restrict__ A, const T* __restrict__ W,
     const T* __restrict__ bias, const T* __restrict__ skip, T* __restrict__ out, Epi epi) {
-    constexpr int TILE = 16;
     __shared__ T sA[TILE][TILE];
     __shared__ T sW[TILE][TILE + 1];   // +1 avoids bank conflicts on the sW[tx][kk] read
 
@@ -71,6 +76,14 @@ __global__ void gemm_sharedmem_epilogue_kernel_Tier1_Vishnu(long long M, int N, 
         out[idx] = from_f32<T>(acc);
     }
 }
+
+// one launch per Tier 1 tile size
+template <typename T, int TILE>
+static void launch_t1_tile(long long M, int N, long long Kdim, const T* A, const T* W, const T* bias, const T* skip, T* out, Epi epi) {
+    dim3 block(TILE, TILE);
+    dim3 grid((N + TILE - 1) / TILE, (unsigned)((M + TILE - 1) / TILE));
+    gemm_sharedmem_epilogue_kernel_Tier1_Vishnu<T, TILE><<<grid, block>>>(M, N, Kdim, A, W, bias, skip, out, epi);
+}
 #endif  // !CPU_EMULATION
 
 template <typename T>
@@ -83,10 +96,19 @@ void launch_conv_im2col(const ConvParams& p, const T* in, const T* w, const T* b
 #ifdef CPU_EMULATION
     LAUNCH(gemm_naive_epilogue_kernel<T>, grid1d(M * p.K), dim3(kDefaultBlock), M, p.K, Kdim, (const T*)scratchA, w, bias, skip, out, p.epi);   // CPU reference build
 #else
-    dim3 block(16, 16);
-    dim3 grid((p.K + 15) / 16, (unsigned)((M + 15) / 16));
-    LAUNCH(gemm_sharedmem_epilogue_kernel_Tier1_Vishnu<T>, grid, block,
-        M, p.K, Kdim, (const T*)scratchA, w, bias, skip, out, p.epi);
+    static const int tile = [] {                       // read CONV_TILE once
+        const char* v = std::getenv("CONV_TILE");
+        if (v && !*v) v = nullptr;
+        int t = v ? std::atoi(v) : 16;
+        if (t != 8 && t != 16 && t != 32) { std::fprintf(stderr, "CONV_TILE=%s not supported (8|16|32); using 16\n", v); t = 16; }
+        if (v) std::fprintf(stderr, "[tune] Tier 1 im2col GEMM: TILE=%d, block %dx%d = %d threads\n", t, t, t, t * t);
+        return t;
+    }();
+    switch (tile) {
+        case 8:  launch_t1_tile<T, 8>(M, p.K, Kdim, (const T*)scratchA, w, bias, skip, out, p.epi); break;
+        case 32: launch_t1_tile<T, 32>(M, p.K, Kdim, (const T*)scratchA, w, bias, skip, out, p.epi); break;
+        default: launch_t1_tile<T, 16>(M, p.K, Kdim, (const T*)scratchA, w, bias, skip, out, p.epi); break;   // original configuration
+    }
 #endif
     CUDA_CHECK(cudaGetLastError());
     CUDA_CHECK(cudaGetLastError());
