@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <type_traits>
 
 #include "kernels.h"
 #include "nlohmann/json.hpp"
@@ -58,13 +59,16 @@ ConvMode parse_conv_mode(const std::string& s) {
     if (s == "direct_t0") return ConvMode::DirectT0;
     if (s == "im2col_t0") return ConvMode::Im2colT0;
     if (s == "direct_t3") return ConvMode::DirectT3;
-    throw std::runtime_error("unknown --conv mode: " + s + " (direct | im2col | direct_t0 | im2col_t0 | direct_t3)");
+    if (s == "direct_t4") return ConvMode::DirectT4;
+    throw std::runtime_error("unknown --conv mode: " + s + " (direct | im2col | direct_t0 | im2col_t0 | direct_t3 | direct_t4)");
 }
 
 // ------------------------------------------------------------------------------------------------ construction
 template <typename T>
 Engine<T>::Engine(const Manifest& m, const std::string& pack_dir, int batch, ConvMode mode)
     : m_(m), pack_dir_(pack_dir), batch_(batch), mode_(mode), precision_(precision_name<T>()) {
+    if (mode_ == ConvMode::DirectT4 && precision_ != "fp16")
+        throw std::runtime_error("--conv direct_t4 requires --precision fp16");
     if (batch_ < 1) throw std::runtime_error("batch must be >= 1");
     img_bytes_ = (size_t)m_.image_shape[0] * m_.image_shape[1] * m_.image_shape[2];
     upload_weights();
@@ -184,6 +188,11 @@ void Engine<T>::forward_batch(int b0, int Bc) {
                     case ConvMode::DirectT0: launch_conv_direct_t0<T>(p, in, w, bias, skip, out); break;
                     case ConvMode::Im2colT0: launch_conv_im2col_t0<T>(p, in, w, bias, skip, out, d_scratch_); break;
                     case ConvMode::DirectT3: launch_conv_direct_t3<T>(p, in, w, bias, skip, out); break;
+                    case ConvMode::DirectT4:
+#ifdef ENABLE_FP16
+                        if constexpr (std::is_same_v<T, half>) launch_conv_direct_t4(p, in, w, bias, skip, out);
+#endif
+                        break;
                 }
                 break;
             }
@@ -219,6 +228,7 @@ void Engine<T>::run(int warmup, int iters, TimingResult& tr) {
         case ConvMode::DirectT0: tr.conv_mode = "direct_t0"; break;
         case ConvMode::Im2colT0: tr.conv_mode = "im2col_t0"; break;
         case ConvMode::DirectT3: tr.conv_mode = "direct_t3"; break;
+        case ConvMode::DirectT4: tr.conv_mode = "direct_t4"; break;
     }
     tr.images = n_images_;
     tr.batch = batch_;

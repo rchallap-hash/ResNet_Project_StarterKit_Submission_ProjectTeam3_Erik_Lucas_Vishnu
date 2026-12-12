@@ -47,6 +47,10 @@ template <typename T> void launch_conv_direct_t0(const ConvParams& p, const T* i
 // Tier 3: SMEM tiling + 1D register tiling (--conv direct_t3)
 template <typename T> void launch_conv_direct_t3(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out);
 template <typename T> void launch_conv_im2col_t0(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out, T* scratchA);
+// Tier 4: implicit GEMM with FP16 tensor-core operands (--conv direct_t4)
+#ifdef ENABLE_FP16
+void launch_conv_direct_t4(const ConvParams& p, const half* in, const half* w, const half* bias, const half* skip, half* out);
+#endif
 template <typename T> void launch_maxpool(const PoolParams& p, const T* in, T* out);
 template <typename T> void launch_avgpool(int B, int HW, int C, const T* in, T* out);
 // the fc layer writes fp32 logits in every build (the category rule: logits stay fp32); top-k reads them

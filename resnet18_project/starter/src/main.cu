@@ -1,7 +1,7 @@
 // main.cu - command line of the ResNet-18 inference engine.
 //
 //   engine --pack DIR --set {val|dev|debug} --out OUTDIR [--batch B] [--precision fp32|fp16]
-//          [--conv direct|im2col] [--iters N] [--warmup W] [--dump] [--print-graph]
+//          [--conv direct|im2col|direct_t0|im2col_t0|direct_t3|direct_t4] [--iters N] [--warmup W] [--dump] [--print-graph]
 //
 // Writes OUTDIR/logits.bin (N x 1000 float32), OUTDIR/top5.bin (N x 5 int32) and OUTDIR/timing.json.
 // With --dump also writes OUTDIR/dump/<tensor>.bin for every manifest tensor (the set must fit in one batch).
@@ -32,7 +32,7 @@ struct Args {
 void usage() {
     std::fprintf(stderr,
                  "usage: engine --pack DIR --set {val|dev|debug} --out OUTDIR [--batch B] [--precision fp32|fp16]\n"
-                 "              [--conv direct|im2col] [--iters N] [--warmup W] [--dump] [--print-graph]\n");
+                 "              [--conv direct|im2col|direct_t0|im2col_t0|direct_t3|direct_t4] [--iters N] [--warmup W] [--dump] [--print-graph]\n");
 }
 
 Args parse(int argc, char** argv) {
